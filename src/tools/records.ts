@@ -5,7 +5,7 @@ import { jsonResponse, handleAirtableError } from "../utils.js";
 
 export function registerRecordTools(server: McpServer): void {
   server.registerTool(
-    "airtable_list_records",
+    "list_records_for_table",
     {
       description: "List records in a specific table.",
       inputSchema: {
@@ -46,7 +46,7 @@ export function registerRecordTools(server: McpServer): void {
               type: "text",
               text: jsonResponse(
                 records.map((r) => ({ id: r.id, fields: r.fields })),
-                "Use airtable_get_record for full details of a specific record."
+                "Use search_records to find specific records."
               ),
             },
           ],
@@ -58,13 +58,14 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_get_record",
+    "search_records",
     {
-      description: "Get a specific record from a table.",
+      description: "Search for specific records using a formula or find a single record by ID.",
       inputSchema: {
         base_id: z.string().describe("The ID of the base"),
         table_id_or_name: z.string().describe("The ID or name of the table"),
-        record_id: z.string().describe("The ID of the record"),
+        record_id: z.string().optional().describe("The specific ID of the record (if known)"),
+        filterByFormula: z.string().optional().describe("Airtable formula to search for records")
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
@@ -74,17 +75,20 @@ export function registerRecordTools(server: McpServer): void {
         const base = airtable.base(args.base_id);
         const table = base(args.table_id_or_name);
 
-        // @ts-ignore
-        const record = await table.find(args.record_id);
-
-        return {
-          content: [
-            {
-              type: "text",
-              text: jsonResponse({ id: record.id, fields: record.fields }),
-            },
-          ],
-        };
+        if (args.record_id) {
+           // @ts-ignore
+           const record = await table.find(args.record_id);
+           return {
+             content: [{ type: "text", text: jsonResponse({ id: record.id, fields: record.fields }) }]
+           };
+        } else if (args.filterByFormula) {
+           const records = await table.select({ filterByFormula: args.filterByFormula }).all();
+           return {
+             content: [{ type: "text", text: jsonResponse(records.map((r) => ({ id: r.id, fields: r.fields }))) }]
+           };
+        } else {
+           throw new Error("Must provide either record_id or filterByFormula");
+        }
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
       }
@@ -92,7 +96,7 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_create_records",
+    "create_records_for_table",
     {
       description: "Create new records in a table.",
       inputSchema: {
@@ -134,9 +138,9 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_update_records",
+    "update_records_for_table",
     {
-      description: "Update existing records in a table (partial update).",
+      description: "Update existing records in a table (partial or destructive replacement depending on parameters).",
       inputSchema: {
         base_id: z.string().describe("The ID of the base"),
         table_id_or_name: z.string().describe("The ID or name of the table"),
@@ -148,6 +152,7 @@ export function registerRecordTools(server: McpServer): void {
             })
           )
           .describe("Array of record objects to update"),
+        destructive: z.boolean().optional().describe("If true, replaces the entire record, clearing omitted fields")
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
@@ -157,8 +162,14 @@ export function registerRecordTools(server: McpServer): void {
         const base = airtable.base(args.base_id);
         const table = base(args.table_id_or_name);
 
-        // @ts-ignore
-        const updatedRecords = (await table.update(args.records as any)) as any[];
+        let updatedRecords;
+        if (args.destructive) {
+          // @ts-ignore
+          updatedRecords = (await table.replace(args.records as any)) as any[];
+        } else {
+          // @ts-ignore
+          updatedRecords = (await table.update(args.records as any)) as any[];
+        }
 
         return {
           content: [
@@ -177,50 +188,7 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_replace_records",
-    {
-      description: "Replace existing records in a table (destructive update, clears unspecified fields).",
-      inputSchema: {
-        base_id: z.string().describe("The ID of the base"),
-        table_id_or_name: z.string().describe("The ID or name of the table"),
-        records: z
-          .array(
-            z.object({
-              id: z.string().describe("The ID of the record to replace"),
-              fields: z.record(z.string(), z.any()).describe("The fields to replace"),
-            })
-          )
-          .describe("Array of record objects to replace"),
-      },
-      annotations: { readOnlyHint: false, destructiveHint: true },
-    },
-    async (args) => {
-      try {
-        const airtable = getAirtable();
-        const base = airtable.base(args.base_id);
-        const table = base(args.table_id_or_name);
-
-        // @ts-ignore
-        const replacedRecords = (await table.replace(args.records as any)) as any[];
-
-        return {
-          content: [
-            {
-              type: "text",
-              text: jsonResponse(
-                replacedRecords.map((r) => ({ id: r.id, fields: r.fields }))
-              ),
-            },
-          ],
-        };
-      } catch (e) {
-        return { content: [{ type: "text", text: handleAirtableError(e) }] };
-      }
-    }
-  );
-
-  server.registerTool(
-    "airtable_delete_records",
+    "delete_records_for_table",
     {
       description: "Delete records from a table.",
       inputSchema: {
@@ -253,7 +221,7 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_list_record_comments",
+    "list_record_comments",
     {
       description: "List comments on a specific record.",
       inputSchema: {
@@ -292,7 +260,7 @@ export function registerRecordTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_create_record_comment",
+    "create_record_comment",
     {
       description: "Create a comment on a specific record.",
       inputSchema: {
@@ -332,4 +300,54 @@ export function registerRecordTools(server: McpServer): void {
       }
     }
   );
+
+  // STUBS for Interface/Page internal tools
+  const stubInterfaceError = () => {
+     return { 
+       content: [{ 
+         type: "text" as const, 
+         text: "This tool accesses internal Airtable Interface/Page APIs which are not publicly exposed via the standard REST API token. Use list_records_for_table or search_records instead." 
+       }] 
+     };
+  };
+
+  server.registerTool(
+    "list_pages_for_base",
+    {
+      description: "List pages (interfaces) for a base. Note: Requires special internal API access.",
+      inputSchema: {
+        base_id: z.string()
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => stubInterfaceError()
+  );
+
+  server.registerTool(
+    "list_records_for_page",
+    {
+      description: "List records for a specific interface page. Note: Requires special internal API access.",
+      inputSchema: {
+        base_id: z.string(),
+        page_id: z.string()
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => stubInterfaceError()
+  );
+
+  server.registerTool(
+    "get_record_for_page",
+    {
+      description: "Get a specific record from an interface page. Note: Requires special internal API access.",
+      inputSchema: {
+        base_id: z.string(),
+        page_id: z.string(),
+        record_id: z.string()
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => stubInterfaceError()
+  );
 }
+

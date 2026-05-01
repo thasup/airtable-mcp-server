@@ -4,7 +4,19 @@ import { jsonResponse, handleAirtableError } from "../utils.js";
 
 export function registerBaseTools(server: McpServer): void {
   server.registerTool(
-    "airtable_list_workspaces",
+    "ping",
+    {
+      description: "Ping the Airtable MCP server.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => {
+      return { content: [{ type: "text", text: "pong" }] };
+    }
+  );
+
+  server.registerTool(
+    "list_workspaces",
     {
       description: "List all workspaces the user has access to.",
       inputSchema: {},
@@ -21,7 +33,7 @@ export function registerBaseTools(server: McpServer): void {
 
         if (!response.ok) throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
@@ -30,7 +42,7 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_list_bases",
+    "list_bases",
     {
       description: "List all bases the user has access to.",
       inputSchema: {
@@ -54,7 +66,7 @@ export function registerBaseTools(server: McpServer): void {
 
         if (!response.ok) throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
@@ -63,7 +75,38 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_create_base",
+    "search_bases",
+    {
+      description: "Search bases by name.",
+      inputSchema: {
+        query: z.string().describe("Search query for base name"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) => {
+      try {
+        const token = process.env.AIRTABLE_API_TOKEN;
+        if (!token) throw new Error("AIRTABLE_API_TOKEN is not set");
+
+        const response = await fetch("https://api.airtable.com/v0/meta/bases", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!response.ok) throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
+
+        const data = (await response.json()) as any;
+        const bases = (data.bases || []).filter((b: any) => 
+           b.name.toLowerCase().includes(args.query.toLowerCase())
+        );
+        return { content: [{ type: "text", text: jsonResponse({ bases }) }] };
+      } catch (e) {
+        return { content: [{ type: "text", text: handleAirtableError(e) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "create_base",
     {
       description: "Create a new base in a workspace.",
       inputSchema: {
@@ -101,7 +144,7 @@ export function registerBaseTools(server: McpServer): void {
 
         if (!response.ok) throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
@@ -110,7 +153,7 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_list_tables",
+    "list_tables_for_base",
     {
       description: "List all tables in a specific Airtable base.",
       inputSchema: {
@@ -130,7 +173,7 @@ export function registerBaseTools(server: McpServer): void {
 
         if (!response.ok) throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
@@ -139,7 +182,7 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_get_table_schema",
+    "get_table_schema",
     {
       description: "Get the schema for a specific table in a base.",
       inputSchema: {
@@ -175,7 +218,7 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_create_table",
+    "create_table",
     {
       description: "Create a new table in a base.",
       inputSchema: {
@@ -213,7 +256,7 @@ export function registerBaseTools(server: McpServer): void {
            throw new Error(`Airtable API error: ${response.status} ${response.statusText} - ${errText}`);
         }
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
@@ -222,7 +265,49 @@ export function registerBaseTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "airtable_create_field",
+    "update_table",
+    {
+      description: "Update an existing table in a base.",
+      inputSchema: {
+        base_id: z.string().describe("The ID of the base"),
+        table_id: z.string().describe("The ID of the table"),
+        name: z.string().optional().describe("The new name of the table"),
+        description: z.string().optional().describe("The new description of the table")
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      try {
+        const token = process.env.AIRTABLE_API_TOKEN;
+        if (!token) throw new Error("AIRTABLE_API_TOKEN is not set");
+
+        const response = await fetch(`https://api.airtable.com/v0/meta/bases/${args.base_id}/tables/${args.table_id}`, {
+          method: "PATCH",
+          headers: { 
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            name: args.name,
+            description: args.description
+          })
+        });
+
+        if (!response.ok) {
+           const errText = await response.text();
+           throw new Error(`Airtable API error: ${response.status} ${response.statusText} - ${errText}`);
+        }
+
+        const data = (await response.json()) as any;
+        return { content: [{ type: "text", text: jsonResponse(data) }] };
+      } catch (e) {
+        return { content: [{ type: "text", text: handleAirtableError(e) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "create_field",
     {
       description: "Create a new field in a table.",
       inputSchema: {
@@ -259,7 +344,50 @@ export function registerBaseTools(server: McpServer): void {
            throw new Error(`Airtable API error: ${response.status} ${response.statusText} - ${errText}`);
         }
 
-        const data = await response.json();
+        const data = (await response.json()) as any;
+        return { content: [{ type: "text", text: jsonResponse(data) }] };
+      } catch (e) {
+        return { content: [{ type: "text", text: handleAirtableError(e) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "update_field",
+    {
+      description: "Update an existing field in a table.",
+      inputSchema: {
+        base_id: z.string().describe("The ID of the base"),
+        table_id: z.string().describe("The ID of the table (must be table ID, not name)"),
+        field_id: z.string().describe("The ID of the field"),
+        name: z.string().optional().describe("The new name of the field"),
+        description: z.string().optional().describe("The new description of the field")
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      try {
+        const token = process.env.AIRTABLE_API_TOKEN;
+        if (!token) throw new Error("AIRTABLE_API_TOKEN is not set");
+
+        const response = await fetch(`https://api.airtable.com/v0/meta/bases/${args.base_id}/tables/${args.table_id}/fields/${args.field_id}`, {
+          method: "PATCH",
+          headers: { 
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            name: args.name,
+            description: args.description
+          })
+        });
+
+        if (!response.ok) {
+           const errText = await response.text();
+           throw new Error(`Airtable API error: ${response.status} ${response.statusText} - ${errText}`);
+        }
+
+        const data = (await response.json()) as any;
         return { content: [{ type: "text", text: jsonResponse(data) }] };
       } catch (e) {
         return { content: [{ type: "text", text: handleAirtableError(e) }] };
