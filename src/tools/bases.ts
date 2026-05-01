@@ -1,0 +1,79 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { jsonResponse, handleAirtableError } from "../utils.js";
+
+export function registerBaseTools(server: McpServer): void {
+  server.registerTool(
+    "airtable_list_bases",
+    {
+      description: "List all bases the user has access to.",
+      inputSchema: {
+        offset: z.string().optional().describe("Optional offset for pagination"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) => {
+      try {
+        const token = process.env.AIRTABLE_API_TOKEN;
+        if (!token) throw new Error("AIRTABLE_API_TOKEN is not set");
+
+        let url = "https://api.airtable.com/v0/meta/bases";
+        if (args.offset) {
+          url += `?offset=${args.offset}`;
+        }
+
+        const response = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!response.ok) {
+          throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
+        }
+
+        const data = await response.json();
+        return {
+          content: [{ type: "text", text: jsonResponse(data) }],
+        };
+      } catch (e) {
+        return { content: [{ type: "text", text: handleAirtableError(e) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "airtable_list_tables",
+    {
+      description: "List all tables in a specific Airtable base.",
+      inputSchema: {
+        base_id: z.string().describe("The ID of the base"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) => {
+      try {
+        const token = process.env.AIRTABLE_API_TOKEN;
+        if (!token) throw new Error("AIRTABLE_API_TOKEN is not set");
+
+        const url = `https://api.airtable.com/v0/meta/bases/${args.base_id}/tables`;
+        const response = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!response.ok) {
+          throw new Error(`Airtable API error: ${response.status} ${response.statusText}`);
+        }
+
+        const data = await response.json();
+        return {
+          content: [{ type: "text", text: jsonResponse(data) }],
+        };
+      } catch (e) {
+        return { content: [{ type: "text", text: handleAirtableError(e) }] };
+      }
+    }
+  );
+}
